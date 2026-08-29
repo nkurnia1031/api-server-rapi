@@ -1,0 +1,8 @@
+<IfModule mod_headers.c>
+    SetEnvIfNoCase Origin "^(http://(localhost:3000|127\.0\.0\.1:3000))$" RAPI_CORS_ORIGIN=$1
+    Header always set Access-Control-Allow-Origin "%{RAPI_CORS_ORIGIN}e" env=RAPI_CORS_ORIGIN
+    Header always set Access-Control-Allow-Credentials "true" env=RAPI_CORS_ORIGIN
+    Header always set Access-Control-Allow-Methods "GET, OPTIONS" env=RAPI_CORS_ORIGIN
+    Header always set Access-Control-Allow-Headers "Content-Type, Authorization, X-Requested-With" env=RAPI_CORS_ORIGIN
+    Header always set Vary "Origin" env=RAPI_CORS_ORIGIN
+</IfModule>
