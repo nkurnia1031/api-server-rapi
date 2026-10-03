@@ -29,7 +29,7 @@ abstract class ModelNew
 
     public function __construct()
     {
-        $this->DB = new DB;
+        $this->DB = DB::instance();
         $this->statement = EasyStatement::open();
         $this->statementAfter = EasyStatement::open()->with('');
 
@@ -65,7 +65,6 @@ abstract class ModelNew
     {
         $hasil = [];
         $db = $GLOBALS['db'];
-        $DB2 = new DB;
 
         $fields = $this->DB->db->run("SELECT * FROM information_schema.columns  where TABLE_NAME='$tb' and table_schema='$db'");
         foreach ($fields as $k) {
@@ -155,6 +154,10 @@ abstract class ModelNew
 
         $input = $this->ProsesField($Request);
 
+        if (empty($input)) {
+            throw new \InvalidArgumentException('Tidak ada field valid untuk diperbarui.');
+        }
+
         foreach ($this->cekP as $k) {
             $this->cekUnik2($k, $input, $Request);
         }
@@ -168,7 +171,7 @@ abstract class ModelNew
     }
     public function delData($where)
     {
-        $this->DB->db->delete($this->table, $where);
+        return $this->DB->db->delete($this->table, $where);
     }
     public function get(): void
     {

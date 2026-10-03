@@ -11,6 +11,8 @@ class IncidentMediaController extends \app\Controller
     {
         header('Content-Type: application/json');
         $uploadedPaths = [];
+        $incidentId = null;
+        $photoId = null;
         $temporaryFiles = $_FILES['photos'] ?? null;
         try {
             if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
@@ -24,8 +26,8 @@ class IncidentMediaController extends \app\Controller
             }
             $input = $Request->input ?? (object) [];
             $incidentId = $this->requiredId($input->incidentId ?? null);
-            $photoId = $this->requiredId($input->id ?? null);
-            $rows = $this->GetDB()->safeQuery('SELECT * FROM `incidents` WHERE `id` = ? LIMIT 1', [$incidentId]);
+            $db = $this->GetDB();
+            $rows = $db->safeQuery('SELECT * FROM `incidents` WHERE `id` = ? LIMIT 1', [$incidentId]);
             $incident = $rows[0] ?? null;
             if (!$incident || (($user->role ?? null) === 'member' && !$this->canMemberUpdate($incident, $user))) {
                 $this->fail(403, 'Anda tidak memiliki akses ke kejadian ini.');
@@ -47,13 +49,12 @@ class IncidentMediaController extends \app\Controller
             $now = date('Y-m-d H:i:s');
             $actorId = (string) ($user->id ?? '');
             $reportController = new IncidentReportsController();
-            $db = $this->GetDB();
             $db->beginTransaction();
             try {
                 $records = $reportController->storeUploadedMedia($db, [[
-                    'id' => $photoId,
                     'caption' => $input->caption ?? null,
                 ]], $incidentId, $actorId, $now, $uploadedPaths);
+                $photoId = $records[0]['id'] ?? null;
                 $db->insert('photos', $this->filterColumns($db, 'photos', $records[0]));
                 $db->commit();
             } catch (\Throwable $error) {
@@ -66,7 +67,18 @@ class IncidentMediaController extends \app\Controller
             $this->fail(422, $error->getMessage());
         } catch (\Throwable $error) {
             $this->removeUploadedFiles($uploadedPaths);
-            $this->fail(500, 'Media belum dapat diunggah.');
+            $errorMessage = $this->reportException(
+                'Incident media upload failed',
+                $error,
+                array_filter([
+                    'incidentId' => $incidentId,
+                    'photoId' => $photoId,
+                ], static fn ($value) => $value !== null && $value !== '')
+            );
+            $this->fail(
+                500,
+                $errorMessage !== '' ? $errorMessage : 'Media belum dapat diunggah.'
+            );
         } finally {
             if ($temporaryFiles === null) unset($_FILES['photos']);
             else $_FILES['photos'] = $temporaryFiles;
@@ -117,13 +129,21 @@ class IncidentMediaController extends \app\Controller
             header('X-Content-Type-Options: nosniff');
             readfile($path);
         } catch (\Throwable $error) {
-            $this->fail(500, 'Media tidak dapat diproses.');
+            $errorMessage = $this->reportException(
+                'Incident media stream failed',
+                $error,
+                ['photoId' => $photoId]
+            );
+            $this->fail(
+                500,
+                $errorMessage !== '' ? $errorMessage : 'Media tidak dapat diproses.'
+            );
         }
     }
 
     private function privateMediaDirectory(): string
     {
-        $configured = trim((string) (getenv('INCIDENT_MEDIA_STORAGE_PATH') ?: ''));
+        $configured = $this->configValue('INCIDENT_MEDIA_STORAGE_PATH');
         if ($configured !== '') {
             return rtrim($configured, '\\/');
         }

@@ -3,6 +3,8 @@
 namespace app\Controller;
 
 use app\IncidentImpact;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class IncidentsController extends RapiEntityController
 {
@@ -159,10 +161,10 @@ class IncidentsController extends RapiEntityController
 
     private function decodeValue($value): array
     {
-        if (is_array($value)) {
-            return $value;
-        }
-        if (is_object($value)) {
+        if (is_array($value) || is_object($value)) {
+            // JSON requests may arrive as an array containing stdClass rows.
+            // Re-encode/decode once so nested impact and condition rows have
+            // one predictable associative-array shape for validation.
             return json_decode(json_encode($value), true) ?: [];
         }
         if (is_string($value) && trim($value) !== '') {
@@ -279,16 +281,13 @@ class IncidentsController extends RapiEntityController
             // Audit logging must never prevent an authorized export from completing.
         }
 
-        $writer = \Box\Spout\Writer\Common\Creator\WriterEntityFactory::createXLSXWriter();
+        $spreadsheet = new Spreadsheet();
         $temporaryPath = tempnam(sys_get_temp_dir(), 'rapi-incidents-export-');
         if ($temporaryPath === false) {
             throw new \RuntimeException('Tidak dapat menyiapkan file export sementara.');
         }
 
         try {
-            $writer->openToFile($temporaryPath);
-            $writer->getCurrentSheet()->setName('Incidents');
-
             $processed = $this->setModelForExcel($data['data']);
             $incidentRows = [];
             $incidentIds = [];
@@ -296,21 +295,85 @@ class IncidentsController extends RapiEntityController
                 $incidentRows[] = $this->valuesForFields($row, self::EXPORT_COLUMNS);
                 $incidentIds[] = (string) ($row->id ?? '');
             }
-            $this->writeSheetRows($writer, self::EXPORT_COLUMNS, $incidentRows);
+
+            $metadata = [
+                ['Tanggal Export', date('d/m/Y H:i:s')],
+            ];
+            foreach ($data['filter'] as $filter) {
+                $value = $data['request'][$filter->name] ?? '-';
+                $metadata[] = [$filter->label, is_array($value) ? implode(', ', $value) : $value];
+            }
+            $metadata[] = ['Pencarian', $data['request']['q'] ?? '-'];
+            $metadata[] = ['Urut Berdasarkan', $data['request']['SortBy'] ?? '-'];
+            $metadata[] = ['Urut Dengan', $data['request']['SortWith'] ?? '-'];
+            $metadata[] = ['Limit Data', $data['request']['limit'] ?? '-'];
+
+            $incidentSheet = $spreadsheet->getActiveSheet();
+            $incidentSheet->setTitle('Incidents');
+            $this->writeStyledExcelTable(
+                $incidentSheet,
+                'Export Data Incidents',
+                array_map(fn($field) => $field['label'], self::EXPORT_COLUMNS),
+                $incidentRows,
+                $metadata
+            );
 
             $incidentIds = array_values(array_filter(array_unique($incidentIds)));
             $victims = $this->fetchRelatedRows('victims', ['id', 'incidentId', 'fullName', 'ageRange', 'gender', 'conditionStatus', 'evacuationLocation', 'notes', 'createdAt', 'updatedAt'], $incidentIds);
             $needs = $this->fetchRelatedRows('needs', ['id', 'incidentId', 'category', 'itemName', 'quantityRequired', 'unit', 'quantityFulfilled', 'priorityLevel', 'notes', 'createdAt', 'updatedAt'], $incidentIds);
             $photos = $this->fetchRelatedRows('photos', ['id', 'incidentId', 'url', 'caption', 'mediaType', 'mimeType', 'durationSeconds', 'thumbnailUrl', 'uploadedAt', 'uploadedBy'], $incidentIds);
 
-            $this->writeChildSheet($writer, 'Victims', ['Incident ID', 'ID', 'Nama', 'Rentang Usia', 'Gender', 'Kondisi', 'Lokasi Evakuasi', 'Catatan', 'Dibuat', 'Diperbarui'], array_map(fn($row) => [$row->incidentId ?? '', $row->id ?? '', $row->fullName ?? '', $row->ageRange ?? '', $row->gender ?? '', $row->conditionStatus ?? '', $row->evacuationLocation ?? '', $row->notes ?? '', $row->createdAt ?? '', $row->updatedAt ?? ''], $victims));
-            $this->writeChildSheet($writer, 'Needs', ['Incident ID', 'ID', 'Kategori', 'Nama Kebutuhan', 'Jumlah', 'Satuan', 'Terpenuhi', 'Prioritas', 'Catatan', 'Dibuat', 'Diperbarui'], array_map(fn($row) => [$row->incidentId ?? '', $row->id ?? '', $row->category ?? '', $row->itemName ?? '', $row->quantityRequired ?? '', $row->unit ?? '', $row->quantityFulfilled ?? '', $row->priorityLevel ?? '', $row->notes ?? '', $row->createdAt ?? '', $row->updatedAt ?? ''], $needs));
-            $this->writeChildSheet($writer, 'Facilities', ['Incident ID', 'ID', 'Kategori', 'Nama', 'Tingkat Kerusakan', 'Jumlah', 'Status Operasional', 'Status Pemulihan', 'Catatan'], $this->impactSheetRows($processed, 'damagedFacilities', false));
-            $this->writeChildSheet($writer, 'Livelihoods', ['Incident ID', 'ID', 'Kategori', 'Nama', 'Tingkat Dampak', 'Orang Terdampak', 'Status Pemulihan', 'Catatan'], $this->impactSheetRows($processed, 'impactedLivelihoods', true));
-            $this->writeChildSheet($writer, 'Condition Updates', ['Incident ID', 'ID', 'Status', 'Waktu', 'Actor ID', 'Actor Label', 'Callsign', 'Catatan'], $this->conditionSheetRows($processed));
-            $this->writeChildSheet($writer, 'Media', ['Incident ID', 'ID', 'Jenis', 'MIME', 'Durasi (detik)', 'Caption', 'Media Key', 'Thumbnail Key', 'Waktu Upload', 'Uploader'], array_map(fn($row) => [$row->incidentId ?? '', $row->id ?? '', $row->mediaType ?? 'photo', $row->mimeType ?? '', $row->durationSeconds ?? '', $row->caption ?? '', $row->url ?? '', $row->thumbnailUrl ?? '', $row->uploadedAt ?? '', $row->uploadedBy ?? ''], $photos));
+            $detailSheets = [
+                [
+                    'name' => 'Victims',
+                    'headers' => ['Incident ID', 'ID', 'Nama', 'Rentang Usia', 'Gender', 'Kondisi', 'Lokasi Evakuasi', 'Catatan', 'Dibuat', 'Diperbarui'],
+                    'rows' => array_map(fn($row) => [$row->incidentId ?? '', $row->id ?? '', $row->fullName ?? '', $row->ageRange ?? '', $row->gender ?? '', $row->conditionStatus ?? '', $row->evacuationLocation ?? '', $row->notes ?? '', $row->createdAt ?? '', $row->updatedAt ?? ''], $victims),
+                ],
+                [
+                    'name' => 'Needs',
+                    'headers' => ['Incident ID', 'ID', 'Kategori', 'Nama Kebutuhan', 'Jumlah', 'Satuan', 'Terpenuhi', 'Prioritas', 'Catatan', 'Dibuat', 'Diperbarui'],
+                    'rows' => array_map(fn($row) => [$row->incidentId ?? '', $row->id ?? '', $row->category ?? '', $row->itemName ?? '', $row->quantityRequired ?? '', $row->unit ?? '', $row->quantityFulfilled ?? '', $row->priorityLevel ?? '', $row->notes ?? '', $row->createdAt ?? '', $row->updatedAt ?? ''], $needs),
+                ],
+                [
+                    'name' => 'Facilities',
+                    'headers' => ['Incident ID', 'ID', 'Kategori', 'Nama', 'Tingkat Kerusakan', 'Jumlah', 'Status Operasional', 'Status Pemulihan', 'Catatan'],
+                    'rows' => $this->impactSheetRows($processed, 'damagedFacilities', false),
+                ],
+                [
+                    'name' => 'Livelihoods',
+                    'headers' => ['Incident ID', 'ID', 'Kategori', 'Nama', 'Tingkat Dampak', 'Orang Terdampak', 'Status Pemulihan', 'Catatan'],
+                    'rows' => $this->impactSheetRows($processed, 'impactedLivelihoods', true),
+                ],
+                [
+                    'name' => 'Condition Updates',
+                    'headers' => ['Incident ID', 'ID', 'Status', 'Waktu', 'Actor ID', 'Actor Label', 'Callsign', 'Catatan'],
+                    'rows' => $this->conditionSheetRows($processed),
+                ],
+                [
+                    'name' => 'Media',
+                    'headers' => ['Incident ID', 'ID', 'Jenis', 'MIME', 'Durasi (detik)', 'Caption', 'Media Key', 'Thumbnail Key', 'Waktu Upload', 'Uploader'],
+                    'rows' => array_map(fn($row) => [$row->incidentId ?? '', $row->id ?? '', $row->mediaType ?? 'photo', $row->mimeType ?? '', $row->durationSeconds ?? '', $row->caption ?? '', $row->url ?? '', $row->thumbnailUrl ?? '', $row->uploadedAt ?? '', $row->uploadedBy ?? ''], $photos),
+                ],
+            ];
 
-            $writer->close();
+            foreach ($detailSheets as $detail) {
+                $sheet = $spreadsheet->createSheet();
+                $sheet->setTitle($detail['name']);
+                $this->writeStyledExcelTable(
+                    $sheet,
+                    "Detail {$detail['name']}",
+                    $detail['headers'],
+                    $detail['rows'],
+                    [
+                        ['Scope', 'Mengikuti filter sheet Incidents'],
+                        ['Jumlah Baris Data', (string) count($detail['rows'])],
+                    ]
+                );
+            }
+
+            $writer = new Xlsx($spreadsheet);
+            $writer->setPreCalculateFormulas(false);
+            $writer->save($temporaryPath);
             $filename = 'incidents-' . date('Ymd-His') . '.xlsx';
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
             header('Content-Disposition: attachment; filename="' . $filename . '"');
@@ -320,29 +383,13 @@ class IncidentsController extends RapiEntityController
             readfile($temporaryPath);
         } finally {
             if (is_file($temporaryPath)) @unlink($temporaryPath);
+            $spreadsheet->disconnectWorksheets();
         }
     }
 
     private function valuesForFields($row, array $fields): array
     {
         return array_map(fn($field) => $row->{$field['name']} ?? '', $fields);
-    }
-
-    private function writeSheetRows($writer, array $fields, array $rows): void
-    {
-        $writer->addRow(\Box\Spout\Writer\Common\Creator\WriterEntityFactory::createRowFromArray(array_map(fn($field) => $field['label'], $fields)));
-        foreach ($rows as $row) {
-            $writer->addRow(\Box\Spout\Writer\Common\Creator\WriterEntityFactory::createRowFromArray($row));
-        }
-    }
-
-    private function writeChildSheet($writer, string $name, array $headers, array $rows): void
-    {
-        $writer->addNewSheetAndMakeItCurrent()->setName($name);
-        $writer->addRow(\Box\Spout\Writer\Common\Creator\WriterEntityFactory::createRowFromArray($headers));
-        foreach ($rows as $row) {
-            $writer->addRow(\Box\Spout\Writer\Common\Creator\WriterEntityFactory::createRowFromArray($row));
-        }
     }
 
     private function impactSheetRows($rows, string $field, bool $livelihood): array

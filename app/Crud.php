@@ -11,6 +11,7 @@ use \PDO as PDO;
 class Crud
 {
     private static $_instance = null;
+    private static $connection = null;
     public $mysqli;
     public $mysqli2;
     public $dbname = '';
@@ -19,15 +20,17 @@ class Crud
     public function __construct()
     {
         $this->dbname = $GLOBALS['db'];
-        $server = 'localhost';
-        $dbname = $this->dbname;
-        $user = $GLOBALS['user'];
-        $pass = $GLOBALS['pass'];
 
         try {
-            $this->mysqli = new \PDO("mysql:host=$server;dbname=$dbname", $user, $pass);
-            $this->mysqli->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            $this->mysqli->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_OBJ);
+            if (self::$connection === null) {
+                // Reuse the PDO owned by EasyDB so legacy Hydrahon calls and
+                // ModelNew never open separate connections in one request.
+                self::$connection = DB::con()->getPdo();
+                self::$connection->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+                self::$connection->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_OBJ);
+            }
+
+            $this->mysqli = self::$connection;
             $connection = $this->mysqli;
             $this->mysqli2 = new \ClanCats\Hydrahon\Builder('mysql', function ($query, $queryString, $queryParameters) use ($connection) {
                 $statement = $connection->prepare($queryString);

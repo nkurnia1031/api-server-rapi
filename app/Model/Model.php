@@ -20,7 +20,7 @@ abstract class Model
 
     public function __construct()
     {
-        $this->fields = json_decode(json_encode(Fungsi::fields($this->table, new Crud)));
+        $this->fields = json_decode(json_encode(Fungsi::fields($this->table, Crud::idupin())));
 
         // $this->data = $this->all();
         // $this->data = $this->all();

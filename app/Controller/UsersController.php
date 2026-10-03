@@ -35,4 +35,49 @@ class UsersController extends RapiEntityController
 
         return $model;
     }
+
+    public function BeforeInsert($model, $Request)
+    {
+        $this->normalizeAndAssertUniqueEmail($model, $Request);
+
+        return parent::BeforeInsert($model, $Request);
+    }
+
+    public function BeforeUpdate($model, $Request)
+    {
+        $this->normalizeAndAssertUniqueEmail($model, $Request, $Request->key ?? null);
+
+        return parent::BeforeUpdate($model, $Request);
+    }
+
+    private function normalizeAndAssertUniqueEmail($model, $Request, $ignoreId = null)
+    {
+        if (!isset($Request->input) || !isset($Request->input->email)) {
+            return;
+        }
+
+        $email = trim((string) $Request->input->email);
+        $Request->input->email = $email;
+
+        if ($email === '') {
+            return;
+        }
+
+        if ($ignoreId === null || $ignoreId === '') {
+            $rows = $model->getDB()->run(
+                'SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
+                $email
+            );
+        } else {
+            $rows = $model->getDB()->run(
+                'SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND id <> ? LIMIT 1',
+                $email,
+                $ignoreId
+            );
+        }
+
+        if (!empty($rows)) {
+            throw new \RuntimeException('Email sudah digunakan oleh user lain.');
+        }
+    }
 }

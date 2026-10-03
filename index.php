@@ -67,6 +67,13 @@ if (json_last_error() === JSON_ERROR_NONE && is_object($jsonInput)) {
     foreach (get_object_vars($jsonInput) as $key => $value) {
         $Request->$key = $value;
     }
+} elseif (in_array(strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'), ['PUT', 'PATCH'], true)
+    && strpos(strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? '')), 'application/x-www-form-urlencoded') !== false) {
+    $formInput = [];
+    parse_str($rawInput, $formInput);
+    foreach ($formInput as $key => $value) {
+        $Request->$key = json_decode(json_encode($value));
+    }
 }
 $num = strripos($_SERVER['PHP_SELF'], 'index.php');
 //dd($_SERVER['REQUEST_URI']);

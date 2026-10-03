@@ -5,11 +5,15 @@ namespace app;
 use app\Fungsi;
 use app\DB;
 use \ParagonIE\EasyDB\EasyStatement;
-use Box\Spout\Common\Entity\Style\Border;
-use Box\Spout\Common\Entity\Style\Color;
-use Box\Spout\Writer\Common\Creator\Style\BorderBuilder;
-use Box\Spout\Writer\Common\Creator\Style\StyleBuilder;
-use Box\Spout\Writer\Common\Creator\WriterEntityFactory;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Color;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /**
  * Abstract Controller Class
@@ -145,6 +149,56 @@ abstract class Controller
     public function GetDB()
     {
         return DB::con();
+    }
+
+    /**
+     * Read a configuration value from the loaded dotenv repository first.
+     * Host-level environment variables remain a fallback for production.
+     */
+    protected function configValue(string $name, string $default = ''): string
+    {
+        $value = $_ENV[$name] ?? $_SERVER[$name] ?? getenv($name);
+        if ($value === false || $value === null) {
+            return $default;
+        }
+
+        $value = trim((string) $value);
+        return $value === '' ? $default : $value;
+    }
+
+    protected function configFlag(string $name, bool $default = false): bool
+    {
+        $value = strtolower($this->configValue($name, $default ? 'true' : 'false'));
+        return in_array($value, ['1', 'true', 'yes', 'on'], true);
+    }
+
+    /**
+     * Keep the client response safe by default while preserving the exact
+     * internal exception in the PHP error log for diagnosis.
+     */
+    protected function reportException(string $context, \Throwable $error, array $details = []): string
+    {
+        $log = array_merge([
+            'exception' => get_class($error),
+            'message' => $error->getMessage(),
+            'file' => $error->getFile(),
+            'line' => $error->getLine(),
+        ], $details);
+
+        if ($error->getPrevious()) {
+            $log['previous'] = [
+                'exception' => get_class($error->getPrevious()),
+                'message' => $error->getPrevious()->getMessage(),
+                'file' => $error->getPrevious()->getFile(),
+                'line' => $error->getPrevious()->getLine(),
+            ];
+        }
+
+        error_log($context . ': ' . json_encode($log, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+
+        return $this->configFlag('API_DEBUG_ERRORS')
+            ? $error->getMessage()
+            : '';
     }
 
     /**
@@ -289,10 +343,20 @@ abstract class Controller
     private function addDateRangeCondition($where, $column, $value)
     {
         $dates = explode(' - ', $value);
-        $startDate = \DateTime::createFromFormat('d/m/Y', $dates[0])->format('Y-m-d');
-        $endDate = \DateTime::createFromFormat('d/m/Y', $dates[1])->format('Y-m-d');
+        if (count($dates) !== 2) {
+            return $where;
+        }
 
-        $where->with("{$column} BETWEEN ? and ?", $startDate, $endDate);
+        $start = \DateTime::createFromFormat('!d/m/Y', trim($dates[0]));
+        $end = \DateTime::createFromFormat('!d/m/Y', trim($dates[1]));
+        if (!$start || !$end || $start > $end) {
+            return $where;
+        }
+
+        $startDate = $start->format('Y-m-d H:i:s');
+        $endDate = (clone $end)->modify('+1 day')->format('Y-m-d H:i:s');
+
+        $where->with("{$column} >= ? AND {$column} < ?", $startDate, $endDate);
 
         return $where;
     }
@@ -598,23 +662,48 @@ abstract class Controller
     {
         $data['fields'] = $this->setExportFields($data['fields']->whereNotIn('name', $this->exceptExcel));
 
-        $writer = WriterEntityFactory::createXLSXWriter();
+        $spreadsheet = new Spreadsheet();
         $temporaryPath = tempnam(sys_get_temp_dir(), 'rapi-export-');
         if ($temporaryPath === false) {
             throw new \RuntimeException('Tidak dapat menyiapkan file export sementara.');
         }
 
         try {
-            $writer->openToFile($temporaryPath);
+            $headers = $data['fields']->pluck('label')->toArray();
+            $processedData = $this->setModelForExcel($data['data']);
+            $rows = [];
 
-            $this->writeExcelHeader($writer, $data);
-            $this->writeExcelFilters($writer, $data);
-            $this->writeExcelData($writer, $data);
+            foreach ($processedData as $row) {
+                $rows[] = array_map(
+                    fn($value) => $this->normalizeExcelValue($value),
+                    $this->extractRowValues($row, $data['fields'])
+                );
+            }
 
-            $writer->close();
+            $metadata = [
+                ['Tanggal Export', date('d/m/Y H:i:s')],
+            ];
+
+            foreach ($data['filter'] as $filter) {
+                $value = $data['request'][$filter->name] ?? '-';
+                $metadata[] = [$filter->label, is_array($value) ? implode(', ', $value) : $value];
+            }
+
+            $metadata[] = ['Pencarian', $data['request']['q'] ?? '-'];
+            $metadata[] = ['Urut Berdasarkan', $data['request']['SortBy'] ?? '-'];
+            $metadata[] = ['Urut Dengan', $data['request']['SortWith'] ?? '-'];
+            $metadata[] = ['Limit Data', $data['request']['limit'] ?? '-'];
+
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle($this->safeExcelSheetTitle($this->judul));
+            $this->writeStyledExcelTable($sheet, "Export Data {$this->judul}", $headers, $rows, $metadata);
 
             $filename = preg_replace('/[^a-zA-Z0-9_-]+/', '-', strtolower($this->Link))
                 . '-' . date('Ymd-His') . '.xlsx';
+            $writer = new Xlsx($spreadsheet);
+            $writer->setPreCalculateFormulas(false);
+            $writer->save($temporaryPath);
+
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
             header('Content-Disposition: attachment; filename="' . $filename . '"');
             header('Cache-Control: no-store, no-cache, must-revalidate');
@@ -625,102 +714,168 @@ abstract class Controller
             if (is_file($temporaryPath)) {
                 @unlink($temporaryPath);
             }
+
+            $spreadsheet->disconnectWorksheets();
         }
     }
 
-    /**
-     * Write Excel header section
-     */
-    private function writeExcelHeader($writer, $data)
-    {
-        $titleStyle = (new StyleBuilder())
-            ->setFontBold()
-            ->setFontSize(20)
-            ->build();
+    protected function writeStyledExcelTable(
+        Worksheet $sheet,
+        string $title,
+        array $headers,
+        array $rows,
+        array $metadata = []
+    ): int {
+        $columnCount = max(1, count($headers));
+        $lastColumn = Coordinate::stringFromColumnIndex($columnCount);
+        $sheet->setShowGridlines(false);
+        $sheet->getTabColor()->setRGB('0B6B4F');
+        $sheet->setCellValue('A1', $title);
+        $sheet->mergeCells("A1:{$lastColumn}1");
+        $sheet->getRowDimension(1)->setRowHeight(32);
+        $sheet->getStyle("A1:{$lastColumn}1")->applyFromArray([
+            'font' => [
+                'bold' => true,
+                'color' => ['argb' => Color::COLOR_WHITE],
+                'size' => 18,
+            ],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['argb' => '0B6B4F'],
+            ],
+            'alignment' => [
+                'horizontal' => Alignment::HORIZONTAL_LEFT,
+                'vertical' => Alignment::VERTICAL_CENTER,
+            ],
+        ]);
 
-        $headerStyle = (new StyleBuilder())
-            ->setFontBold()
-            ->build();
+        $metadataRow = 2;
+        foreach ($metadata as $item) {
+            $label = $this->normalizeExcelValue($item[0] ?? '');
+            $value = $this->normalizeExcelValue($item[1] ?? '');
+            $sheet->fromArray([[$label, $value]], null, "A{$metadataRow}");
+            $sheet->getStyle("A{$metadataRow}")->getFont()->setBold(true);
+            $sheet->getStyle("A{$metadataRow}:B{$metadataRow}")->applyFromArray([
+                'fill' => [
+                    'fillType' => Fill::FILL_SOLID,
+                    'startColor' => ['argb' => 'E8F3EE'],
+                ],
+                'borders' => [
+                    'bottom' => [
+                        'borderStyle' => Border::BORDER_HAIR,
+                        'color' => ['argb' => 'C9DDD3'],
+                    ],
+                ],
+            ]);
+            $metadataRow++;
+        }
 
-        $titleCell = WriterEntityFactory::createCell("Export Data {$this->judul}");
-        $titleRow = WriterEntityFactory::createRow([$titleCell], $titleStyle);
-        
-        $dateRow = WriterEntityFactory::createRowFromArray(['Tanggal Export', date('d/m/Y H:i:s')]);
-        $filterHeaderRow = WriterEntityFactory::createRowFromArray(['Filter Data'], $headerStyle);
+        $headerRow = $metadataRow + 1;
+        $sheet->fromArray([array_map(fn($value) => $this->normalizeExcelValue($value), $headers)], null, "A{$headerRow}");
+        $sheet->getRowDimension($headerRow)->setRowHeight(38);
+        $sheet->getStyle("A{$headerRow}:{$lastColumn}{$headerRow}")->applyFromArray([
+            'font' => [
+                'bold' => true,
+                'color' => ['argb' => Color::COLOR_WHITE],
+            ],
+            'fill' => [
+                'fillType' => Fill::FILL_SOLID,
+                'startColor' => ['argb' => '167C5A'],
+            ],
+            'alignment' => [
+                'horizontal' => Alignment::HORIZONTAL_LEFT,
+                'vertical' => Alignment::VERTICAL_CENTER,
+                'wrapText' => true,
+            ],
+            'borders' => [
+                'allBorders' => [
+                    'borderStyle' => Border::BORDER_THIN,
+                    'color' => ['argb' => 'C9DDD3'],
+                ],
+            ],
+        ]);
 
-        $writer->addRows([$titleRow, $dateRow, $filterHeaderRow]);
+        $dataStartRow = $headerRow + 1;
+        if (count($rows) > 0) {
+            $normalizedRows = array_map(
+                fn($row) => array_map(fn($value) => $this->normalizeExcelValue($value), $row),
+                $rows
+            );
+            $sheet->fromArray($normalizedRows, null, "A{$dataStartRow}");
+        }
+
+        $lastRow = max($headerRow, $headerRow + count($rows));
+        if (count($rows) > 0) {
+            $sheet->getStyle("A{$dataStartRow}:{$lastColumn}{$lastRow}")->applyFromArray([
+                'alignment' => [
+                    'vertical' => Alignment::VERTICAL_TOP,
+                    'wrapText' => true,
+                ],
+                'borders' => [
+                    'allBorders' => [
+                        'borderStyle' => Border::BORDER_THIN,
+                        'color' => ['argb' => 'D7E5DE'],
+                    ],
+                ],
+            ]);
+        }
+
+        for ($rowNumber = $dataStartRow; $rowNumber <= $lastRow; $rowNumber++) {
+            if (($rowNumber - $dataStartRow) % 2 === 1) {
+                $sheet->getStyle("A{$rowNumber}:{$lastColumn}{$rowNumber}")->getFill()
+                    ->setFillType(Fill::FILL_SOLID)
+                    ->getStartColor()->setARGB('F5FAF7');
+            }
+            $sheet->getRowDimension($rowNumber)->setRowHeight(30);
+        }
+
+        $sheet->setAutoFilter("A{$headerRow}:{$lastColumn}{$lastRow}");
+        $sheet->freezePane("A{$dataStartRow}");
+        $sheet->getPageSetup()
+            ->setOrientation(PageSetup::ORIENTATION_LANDSCAPE)
+            ->setFitToWidth(1)
+            ->setFitToHeight(0);
+        $sheet->getPageMargins()->setTop(0.35)->setRight(0.25)->setLeft(0.25)->setBottom(0.35);
+        foreach ($headers as $index => $header) {
+            $column = Coordinate::stringFromColumnIndex($index + 1);
+            $length = mb_strlen((string) $header);
+            foreach ($rows as $row) {
+                $length = max($length, min(42, mb_strlen((string) ($row[$index] ?? ''))));
+            }
+            $sheet->getColumnDimension($column)->setWidth(min(42, max(14, $length + 2)));
+        }
+
+        $sheet->setSelectedCell('A1');
+
+        return $headerRow;
     }
 
-    /**
-     * Write Excel filter section
-     */
-    private function writeExcelFilters($writer, $data)
+    protected function safeExcelSheetTitle(string $title): string
     {
-        $boldStyle = (new StyleBuilder())->setFontBold()->build();
-
-        // Write filter values
-        foreach ($data['filter'] as $filter) {
-            $value = $data['request'][$filter->name] ?? '-';
-            $value = is_array($value) ? implode(', ', $value) : $value;
-            $writer->addRow(WriterEntityFactory::createRowFromArray([$filter->label, $value]));
-        }
-
-        // Write search and sort info
-        $metaRows = [
-            ['Pencarian', $data['request']['q']],
-            ['Urut Berdasarkan', $data['request']['SortBy']],
-            ['Urut Dengan', $data['request']['SortWith']],
-            ['Limit Data', $data['request']['limit']],
-            ['']
-        ];
-
-        $writer->addRow(WriterEntityFactory::createRowFromArray($metaRows[0], $boldStyle));
-        
-        for ($i = 1; $i < count($metaRows); $i++) {
-            $writer->addRow(WriterEntityFactory::createRowFromArray($metaRows[$i]));
-        }
+        $title = preg_replace('/[\\\/\?\*\[\]:]/', '-', $title) ?: 'Sheet';
+        return mb_substr($title, 0, 31);
     }
 
-    /**
-     * Write Excel data section
-     */
-    private function writeExcelData($writer, $data)
+    protected function normalizeExcelValue($value)
     {
-        $headerStyle = $this->createExcelBorderStyle(true);
-        $dataStyle = $this->createExcelBorderStyle(false);
-
-        // Write column headers
-        $headers = $data['fields']->pluck('label')->toArray();
-        $writer->addRow(WriterEntityFactory::createRowFromArray($headers, $headerStyle));
-
-        // Write data rows
-        $processedData = $this->setModelForExcel($data['data']);
-        
-        foreach ($processedData as $row) {
-            $values = $this->extractRowValues($row, $data['fields']);
-            $writer->addRow(WriterEntityFactory::createRowFromArray($values, $dataStyle));
-        }
-    }
-
-    /**
-     * Create Excel border style
-     */
-    private function createExcelBorderStyle($bold)
-    {
-        $border = (new BorderBuilder())
-            ->setBorderBottom(Color::BLACK, Border::WIDTH_THIN, Border::STYLE_SOLID)
-            ->setBorderTop(Color::BLACK, Border::WIDTH_THIN, Border::STYLE_SOLID)
-            ->setBorderLeft(Color::BLACK, Border::WIDTH_THIN, Border::STYLE_SOLID)
-            ->setBorderRight(Color::BLACK, Border::WIDTH_THIN, Border::STYLE_SOLID)
-            ->build();
-
-        $builder = (new StyleBuilder())->setBorder($border);
-        
-        if ($bold) {
-            $builder->setFontBold();
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('Y-m-d H:i:s');
         }
 
-        return $builder->build();
+        if (is_array($value) || is_object($value)) {
+            return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR);
+        }
+
+        if ($value === null) {
+            return '';
+        }
+
+        $value = (string) $value;
+        if ($value !== '' && preg_match('/^[=+\-@]/', $value) && !is_numeric($value)) {
+            return "'{$value}";
+        }
+
+        return $value;
     }
 
     /**
@@ -778,7 +933,25 @@ abstract class Controller
                     'msg' => 'Akun viewer hanya memiliki akses baca.',
                 ],
             ]);
-            return $Request;
+            return;
+        }
+
+        $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'POST');
+        if ($method === 'POST' && isset($Request->update)) {
+            $method = 'PUT';
+            $_SERVER['REQUEST_METHOD'] = 'PUT';
+        }
+
+        if (!in_array($method, ['POST', 'PUT', 'DELETE'], true)) {
+            $this->respondCrudError('Method CRUD tidak didukung.', 405);
+            return;
+        }
+
+        $Request = $this->normalizeCrudRequest($Request);
+        $requestError = $this->validateCrudRequest($Request, $method);
+        if ($requestError !== null) {
+            $this->respondCrudError($requestError, 422);
+            return;
         }
 
         $model = new $this->mainModel;
@@ -786,10 +959,7 @@ abstract class Controller
         
         $output = ['msg' => ''];
         $status = $this->processFileUploads($Request, $output);
-
-        if (isset($Request->update)) {
-            $_SERVER['REQUEST_METHOD'] = 'PUT';
-        }
+        $responseStatus = $status ? 200 : 422;
 
         $model->getDB()->beginTransaction();
 
@@ -800,12 +970,102 @@ abstract class Controller
         } catch (\Exception $e) {
             $model->getDB()->rollBack();
             $status = false;
+            $responseStatus = $e instanceof \InvalidArgumentException || $e instanceof \RuntimeException ? 422 : 500;
             $output['msg'] = $e->getMessage();
             $this->logOperation($model, $Request, 'Error', $e->getMessage());
         }
 
         header('Content-Type: application/json');
+        http_response_code($status ? 200 : $responseStatus);
         echo json_encode(['status' => $status, 'data' => $output]);
+    }
+
+    /**
+     * Normalize legacy CRUD envelopes before validation and processing.
+     */
+    private function normalizeCrudRequest($Request)
+    {
+        if (!is_object($Request)) {
+            $Request = (object) [];
+        }
+
+        if (isset($Request->input) && is_string($Request->input)) {
+            $decoded = json_decode($Request->input);
+            if (json_last_error() === JSON_ERROR_NONE && is_object($decoded)) {
+                $Request->input = $decoded;
+            }
+        }
+
+        if (isset($Request->input) && is_array($Request->input)) {
+            $Request->input = (object) $Request->input;
+        }
+
+        if (!isset($Request->key) || !is_scalar($Request->key) || trim((string) $Request->key) === '') {
+            $legacyKey = $Request->id ?? null;
+            if ((!is_scalar($legacyKey) || trim((string) $legacyKey) === '') && is_object($Request->input)) {
+                $legacyKey = $Request->input->id ?? null;
+            }
+
+            if (is_scalar($legacyKey) && trim((string) $legacyKey) !== '') {
+                $Request->key = trim((string) $legacyKey);
+            }
+        } elseif (is_scalar($Request->key)) {
+            $Request->key = trim((string) $Request->key);
+        }
+
+        return $Request;
+    }
+
+    /**
+     * Validate the common CRUD envelope before constructing a model or opening
+     * a transaction. This keeps malformed requests from becoming false
+     * successes and avoids PHP warnings from missing key/input properties.
+     */
+    private function validateCrudRequest($Request, $method)
+    {
+        if (!in_array($method, ['POST', 'PUT', 'DELETE'], true)) {
+            return null;
+        }
+
+        if ($method === 'DELETE') {
+            if (!isset($Request->key) || !is_scalar($Request->key) || trim((string) $Request->key) === '') {
+                return 'Field key wajib diisi untuk menghapus data.';
+            }
+
+            return null;
+        }
+
+        if (!isset($Request->input) || !is_object($Request->input)) {
+            return 'Payload input wajib berupa object.';
+        }
+
+        if (count(get_object_vars($Request->input)) === 0) {
+            return 'Payload input tidak boleh kosong.';
+        }
+
+        if ($method === 'PUT') {
+            if (!isset($Request->key) || !is_scalar($Request->key) || trim((string) $Request->key) === '') {
+                return 'Field key wajib diisi untuk memperbarui data.';
+            }
+
+            if (isset($Request->input->id) && (string) $Request->input->id !== (string) $Request->key) {
+                return 'Field key dan input.id harus merujuk data yang sama.';
+            }
+        }
+
+        return null;
+    }
+
+    private function respondCrudError($message, $statusCode = 422)
+    {
+        header('Content-Type: application/json');
+        http_response_code($statusCode);
+        echo json_encode([
+            'status' => false,
+            'data' => [
+                'msg' => $message,
+            ],
+        ]);
     }
 
     /**
@@ -962,16 +1222,21 @@ abstract class Controller
         $model->setStatement($where);
         $model->all();
 
+        if ($model->data->isEmpty()) {
+            throw new \RuntimeException('Data yang akan diperbarui tidak ditemukan.');
+        }
+
         $Request->cek = json_decode(json_encode($model->data->first()), true);
         $Request = $this->BeforeUpdate($model, $Request);
         
-        $model->upData($Request, [$model->primary => $Request->key]);
+        $affected = $model->upData($Request, [$model->primary => $Request->key]);
         $this->afterUpdate($model, $Request, $Request->key);
 
         $model->all();
         $model = $this->setModelAfter($model);
         
         $output['msg'] .= "Data Berhasil Update";
+        $output['affected'] = (int) $affected;
         $output['filter'] = array_values($this->prepareFilter(collect($model->fields), $model->getDB(), $model->getTable()));
         $output['data'] = $model->data->first();
 
@@ -988,9 +1253,17 @@ abstract class Controller
         $model->all();
 
         $deletedData = $model->data->first();
-        $model->delData([$model->primary => $Request->key]);
+        if ($deletedData === null) {
+            throw new \RuntimeException('Data yang akan dihapus tidak ditemukan.');
+        }
+
+        $deleted = $model->delData([$model->primary => $Request->key]);
+        if ((int) $deleted < 1) {
+            throw new \RuntimeException('Data tidak berhasil dihapus.');
+        }
         $this->afterDelete($deletedData, $model);
 
+        $output['affected'] = (int) $deleted;
         $output['filter'] = array_values($this->prepareFilter(collect($model->fields), $model->getDB(), $model->getTable()));
         $output['msg'] .= "Data berhasil dihapus";
 

@@ -153,6 +153,14 @@ $route[$loginRoute] = [
 ];
 
 $apiEntityRoutes = [
+    'TrackingUnits' => [
+        'class' => "app\\Controller\\TrackingUnitsController",
+        'akses' => ['admin', 'member'],
+    ],
+    'TrackingAssignments' => [
+        'class' => "app\\Controller\\TrackingAssignmentsController",
+        'akses' => ['admin', 'member'],
+    ],
     'ActivityLogs' => [
         'class' => "app\Controller\ActivityLogsController",
         'akses' => ['admin', 'member'],
@@ -231,7 +239,79 @@ $route['IncidentStatus-Api'] = [
     'viewerReadOnly' => false,
 ];
 
+$route['TrackingPositions-Api'] = [
+    'class' => 'app\\Controller\\TrackingPositionController',
+    '@' => 'IndexApi',
+    'akses' => ['admin', 'member', 'viewer'],
+    'viewerReadOnly' => true,
+];
+
+$route['TrackingPosition-CRUD'] = [
+    'class' => 'app\\Controller\\TrackingPositionController',
+    '@' => 'CRUD',
+    'akses' => ['admin', 'member'],
+    'viewerReadOnly' => false,
+];
+
+$route['TrackingSessions-CRUD'] = [
+    'class' => 'app\\Controller\\TrackingSessionController',
+    '@' => 'CRUD',
+    'akses' => ['admin', 'member'],
+    'viewerReadOnly' => false,
+];
+
+$route['TrackingNearest-Api'] = [
+    'class' => 'app\\Controller\\TrackingNearestController',
+    '@' => 'IndexApi',
+    'akses' => ['admin', 'member', 'viewer'],
+    'viewerReadOnly' => true,
+];
+
+$route['TrackingLive-Api'] = [
+    'class' => 'app\\Controller\\TrackingLiveController',
+    '@' => 'IndexApi',
+    'akses' => ['admin', 'member', 'viewer'],
+    'viewerReadOnly' => true,
+];
+
+$route['TrackingUnitStatus-CRUD'] = [
+    'class' => 'app\\Controller\\TrackingUnitStatusController',
+    '@' => 'CRUD',
+    'akses' => ['admin', 'member'],
+    'viewerReadOnly' => false,
+];
+
+$route['TrackingDispatches-Api'] = [
+    'class' => 'app\\Controller\\TrackingDispatchController',
+    '@' => 'IndexApi',
+    'akses' => ['admin', 'member', 'viewer'],
+    'viewerReadOnly' => true,
+];
+
+$route['TrackingDispatch-CRUD'] = [
+    'class' => 'app\\Controller\\TrackingDispatchController',
+    '@' => 'CRUD',
+    'akses' => ['admin'],
+    'viewerReadOnly' => false,
+];
+
+$route['TrackingSos-Api'] = [
+    'class' => 'app\\Controller\\TrackingSosController',
+    '@' => 'IndexApi',
+    'akses' => ['admin', 'member', 'viewer'],
+    'viewerReadOnly' => true,
+];
+
+$route['TrackingSos-CRUD'] = [
+    'class' => 'app\\Controller\\TrackingSosController',
+    '@' => 'CRUD',
+    'akses' => ['admin', 'member'],
+    'viewerReadOnly' => false,
+];
+
 $viewerReadableEntities = [
+    'TrackingAssignments',
+    'TrackingUnits',
     'ActivityLogs',
     'CustomMarkerTypes',
     'CustomMarkers',

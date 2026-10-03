@@ -5,7 +5,8 @@ namespace app;
 
 use app\Fungsi;
 use app\DB;
-use Box\Spout\Reader\Common\Creator\ReaderEntityFactory;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 
 
@@ -44,28 +45,33 @@ class Upload
             die();
         }
 
-        $reader = ReaderEntityFactory::createReaderFromFile('upload/data.xlsx');
-
-        $reader->open('upload/data.xlsx');
+        $spreadsheet = IOFactory::load('upload/data.xlsx');
         $data = [];
 
-        foreach ($reader->getSheetIterator() as $sheet) {
+        foreach ($spreadsheet->getWorksheetIterator() as $sheet) {
             foreach ($sheet->getRowIterator() as $row) {
-
-                $cells = $row->getCells();
                 $isi = [];
-                foreach ($cells as $k) {
-                    $x = $k->getValue();
-                    if ($x instanceof \DateTime) {
-                        $x = $k->getValue()->format('Y-m-d');
+                $cells = $row->getCellIterator();
+                $cells->setIterateOnlyExistingCells(false);
+                foreach ($cells as $cell) {
+                    $x = $cell->getValue();
+                    if ($x instanceof \DateTimeInterface) {
+                        $x = $x->format('Y-m-d');
+                    } elseif ($x !== null && ExcelDate::isDateTime($cell)) {
+                        try {
+                            $x = ExcelDate::excelToDateTimeObject($x)->format('Y-m-d');
+                        } catch (\Throwable $error) {
+                            // Keep malformed date cells as their original value.
+                        }
                     }
                     if ($x == '') {
                         $x = null;
                     }
                     array_push($isi, $x);
                 }
-                $data[] = $isi;
-            }
+            $data[] = $isi;
+        }
+        $spreadsheet->disconnectWorksheets();
         }
         $keys = $data[0];
         unset($data[0]);
@@ -93,7 +99,6 @@ class Upload
             ]);
         }
 
-        $reader->close();
         DB::con()->insertMany('log', $data2);
 
         // $this->ProsesSHU($data);

@@ -10,7 +10,10 @@ $loginApiUrl = $_ENV['LOGIN_API_URL'] ?? 'ApiLogin';
 $corsAllowedOrigins = $_ENV['CORS_ALLOWED_ORIGINS'] ?? ($_ENV['CORS_ALLOW_ORIGIN'] ?? '');
 
 
-date_default_timezone_set('Asia/Jakarta');
+if (!defined('APP_TIMEZONE')) {
+    define('APP_TIMEZONE', 'Asia/Jakarta');
+}
+date_default_timezone_set(APP_TIMEZONE);
 //error_reporting(0);
 $msg = new \Plasticbrain\FlashMessages\FlashMessages();
 $msg->setCssClassMap([
