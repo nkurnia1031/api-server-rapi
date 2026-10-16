@@ -28,3 +28,18 @@ Homestead.json
 .env.production
 .phpactor.json
 auth.json
+
+# Local runtime files and generated graph analysis
+/cache/
+/graphify-out/
+*.log
+
+# Environment-specific configuration
+.env.*
+!.env.example
+!.env.*.example
+
+# User uploads are runtime data; keep only the shared fallback and protection rule
+/upload/*
+!/upload/.htaccess
+!/upload/no-img-placeholder.png
