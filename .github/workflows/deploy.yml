@@ -1,0 +1,78 @@
+name: API CI and production deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-production-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+      - run: composer validate --no-check-publish
+      - name: Check PHP syntax
+        run: |
+          php -l index.php
+          php -l Link.php
+          php -l env.php
+          find app scripts -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY_HOST: 145.223.108.56
+      DEPLOY_PORT: '65002'
+      DEPLOY_USER: u207925737
+      DEPLOY_PATH: /home/u207925737/domains/apigis.rapikotadumai.or.id/public_html
+      MIGRATION_STAGING_PATH: /home/u207925737/.apply-map-marker-migration.php
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure production SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+      - name: Apply additive soft-delete migration
+        run: |
+          cleanup() {
+            ssh -i "$HOME/.ssh/id_ed25519" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              "$DEPLOY_USER@$DEPLOY_HOST" "rm -f '$MIGRATION_STAGING_PATH'" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          scp -i "$HOME/.ssh/id_ed25519" -P "$DEPLOY_PORT" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            scripts/apply-map-marker-migration.php "$DEPLOY_USER@$DEPLOY_HOST:$MIGRATION_STAGING_PATH"
+          ssh -i "$HOME/.ssh/id_ed25519" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "php '$MIGRATION_STAGING_PATH' '$DEPLOY_PATH'"
+      - name: Sync API files
+        run: |
+          rsync -az --checksum -e "ssh -i $HOME/.ssh/id_ed25519 -p $DEPLOY_PORT -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            --exclude='.git/' \
+            --exclude='.env' \
+            --exclude='env.php' \
+            --exclude='vendor/' \
+            --exclude='upload/' \
+            --exclude='cache/' \
+            --exclude='api-server.zip' \
+            ./ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"

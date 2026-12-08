@@ -46,7 +46,10 @@ abstract class ModelNew
         if (empty($tb)) {
             $tb = $this->table;
         }
-        $hasil = $this->DB->db->run("SELECT * FROM $tb WHERE $this->primary = ? LIMIT 1", $key);
+        $softDeleteCondition = $tb === $this->table && $this->hasSoftDelete()
+            ? ' AND `deletedAt` IS NULL'
+            : '';
+        $hasil = $this->DB->db->run("SELECT * FROM $tb WHERE $this->primary = ?{$softDeleteCondition} LIMIT 1", $key);
         if (count($hasil) > 0) {
             return $hasil[0];
         } else {
@@ -171,13 +174,37 @@ abstract class ModelNew
     }
     public function delData($where)
     {
+        if ($this->hasSoftDelete()) {
+            return $this->DB->db->update($this->table, [
+                'deletedAt' => date('Y-m-d H:i:s'),
+                'updatedAt' => date('Y-m-d H:i:s'),
+            ], $where);
+        }
+
         return $this->DB->db->delete($this->table, $where);
     }
+
+    private function hasSoftDelete(): bool
+    {
+        if (!is_object($this->fields)) {
+            return false;
+        }
+
+        if (method_exists($this->fields, 'has')) {
+            return $this->fields->has('deletedAt');
+        }
+
+        return property_exists($this->fields, 'deletedAt');
+    }
+
     public function get(): void
     {
         try {
             // dd("SELECT  $this->select FROM $this->table WHERE  $this->statement $this->statementAfter", array_merge($this->statement->values(), $this->statementAfter->values()));
-            $this->data = $this->DB->db->safeQuery("SELECT  $this->select FROM $this->table $this->join WHERE  $this->statement $this->statementAfter", array_merge($this->statement->values(), $this->statementAfter->values()));
+            $softDeleteCondition = $this->hasSoftDelete()
+                ? " AND `{$this->table}`.`deletedAt` IS NULL"
+                : '';
+            $this->data = $this->DB->db->safeQuery("SELECT  $this->select FROM $this->table $this->join WHERE  $this->statement{$softDeleteCondition} $this->statementAfter", array_merge($this->statement->values(), $this->statementAfter->values()));
         } catch (\PDOException $e) {
             echo $e;
         }
@@ -218,8 +245,11 @@ abstract class ModelNew
     public function countByStatement($statement): int
     {
         try {
+            $softDeleteCondition = $this->hasSoftDelete()
+                ? " AND `{$this->table}`.`deletedAt` IS NULL"
+                : '';
             $rows = $this->DB->db->safeQuery(
-                "SELECT COUNT(*) AS total FROM $this->table $this->join WHERE $statement",
+                "SELECT COUNT(*) AS total FROM $this->table $this->join WHERE $statement{$softDeleteCondition}",
                 $statement->values()
             );
 

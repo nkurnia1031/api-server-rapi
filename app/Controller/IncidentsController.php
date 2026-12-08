@@ -99,6 +99,29 @@ class IncidentsController extends RapiEntityController
         return $model;
     }
 
+    public function afterDelete($data, $model): void
+    {
+        $db = $model->getDB();
+        $remainingIncidents = $db->safeQuery(
+            'SELECT COUNT(*) AS total FROM `incidents` WHERE `deletedAt` IS NULL'
+        );
+
+        if ((int) ($remainingIncidents[0]->total ?? 0) > 0) {
+            return;
+        }
+
+        // When the final incident is removed, clear every stored map-marker
+        // layer as requested. The API CRUD transaction keeps this cascade
+        // atomic with the incident soft delete.
+        $now = date('Y-m-d H:i:s');
+        foreach (['shelters', 'evacuation_points', 'custom_markers'] as $table) {
+            $db->safeQuery(
+                "UPDATE `{$table}` SET `deletedAt` = ?, `updatedAt` = ? WHERE `deletedAt` IS NULL",
+                [$now, $now]
+            );
+        }
+    }
+
     public function BeforeInsert($model, $Request)
     {
         $Request = parent::BeforeInsert($model, $Request);

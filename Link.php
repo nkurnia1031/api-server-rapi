@@ -218,6 +218,13 @@ $route['IncidentReports-CRUD'] = [
     'viewerReadOnly' => false,
 ];
 
+$route['MapMarkers-CRUD'] = [
+    'class' => 'app\\Controller\\MapMarkersResetController',
+    '@' => 'Reset',
+    'akses' => ['admin'],
+    'viewerReadOnly' => false,
+];
+
 $route['IncidentMedia-Api'] = [
     'class' => 'app\\Controller\\IncidentMediaController',
     '@' => 'Stream',

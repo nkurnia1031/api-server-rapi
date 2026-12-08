@@ -22,6 +22,11 @@ abstract class RapiEntityModel extends ModelNew
 
         return collect($input)
             ->only($fields)
+            ->reject(function ($item, $key) {
+                // Soft-delete state is managed by the API and must never be
+                // writable from a client payload.
+                return $key === 'deletedAt';
+            })
             ->map(function ($item, $key) {
                 if (in_array($key, $this->jsonFields, true)) {
                     if (is_string($item)) {
