@@ -5,6 +5,14 @@ declare(strict_types=1);
 $apiRoot = $argv[1] ?? dirname(__DIR__);
 $apiRoot = rtrim((string) $apiRoot, '/');
 
+// The application bootstrap expects a session before constructing its flash
+// message helper. The migration only needs configuration, so use an empty
+// in-memory session when invoked by CLI.
+error_reporting(E_ALL & ~E_DEPRECATED);
+if (!isset($_SESSION) || !is_array($_SESSION)) {
+    $_SESSION = [];
+}
+
 require_once $apiRoot . '/vendor/autoload.php';
 require_once $apiRoot . '/env.php';
 require_once $apiRoot . '/app/DB.php';
