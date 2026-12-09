@@ -29,9 +29,19 @@ class TrackingUnitsController extends \app\Controller
                 $values[] = (string) $Request->status;
             }
 
+            $includeInactive = filter_var($Request->includeInactive ?? false, FILTER_VALIDATE_BOOLEAN);
+            $activeParam = isset($Request->active) ? strtolower(trim((string) $Request->active)) : '';
+            if ($activeParam === '0' || $activeParam === 'false') {
+                $where[] = 'u.isActive = 0';
+            } elseif ($activeParam === '1' || $activeParam === 'true') {
+                $where[] = 'u.isActive = 1';
+            } elseif ($activeParam !== 'all' && !$includeInactive) {
+                $where[] = 'u.isActive = 1';
+            }
+
             $now = TrackingSupport::now();
             $rows = $db->safeQuery(
-                'SELECT u.*, (SELECT COUNT(*) FROM tracking_unit_assignments a WHERE a.unitId = u.id AND a.isActive = 1 AND a.startsAt <= ? AND (a.endsAt IS NULL OR a.endsAt > ?)) AS rosterCount FROM tracking_units u WHERE u.isActive = 1 AND ' . implode(' AND ', $where) . ' ORDER BY u.name ASC',
+                'SELECT u.*, (SELECT COUNT(*) FROM tracking_unit_assignments a WHERE a.unitId = u.id AND a.isActive = 1 AND a.startsAt <= ? AND (a.endsAt IS NULL OR a.endsAt > ?)) AS rosterCount FROM tracking_units u WHERE ' . implode(' AND ', $where) . ' ORDER BY u.isActive DESC, u.name ASC',
                 array_merge([$now, $now], $values)
             );
 
@@ -61,6 +71,14 @@ class TrackingUnitsController extends \app\Controller
                 return;
             }
             if ($method === 'DELETE') {
+                $permanent = filter_var($Request->permanent ?? false, FILTER_VALIDATE_BOOLEAN);
+                if (!$permanent && isset($Request->input) && is_object($Request->input) && property_exists($Request->input, 'permanent')) {
+                    $permanent = filter_var($Request->input->permanent, FILTER_VALIDATE_BOOLEAN);
+                }
+                if ($permanent) {
+                    $this->deletePermanently($Request);
+                    return;
+                }
                 $this->archive($Request);
                 return;
             }
@@ -137,6 +155,39 @@ class TrackingUnitsController extends \app\Controller
         if (!$unit) throw new InvalidArgumentException('Unit tracking tidak ditemukan.');
         $this->GetDB()->update('tracking_units', ['isActive' => 0, 'updatedAt' => TrackingSupport::now()], ['id' => $id]);
         TrackingSupport::response(true, ['msg' => 'Unit tracking dinonaktifkan.', 'data' => ['id' => $id, 'isActive' => false]]);
+    }
+
+    private function deletePermanently($request): void
+    {
+        $id = TrackingSupport::id($request, 'key');
+        $unit = $this->findUnit($id);
+        if (!$unit) throw new InvalidArgumentException('Unit tracking tidak ditemukan.');
+        if ((bool) $unit->isActive) {
+            throw new InvalidArgumentException('Arsipkan unit terlebih dahulu sebelum menghapus secara permanen.');
+        }
+
+        $db = $this->GetDB();
+        $now = TrackingSupport::now();
+        if ($db->run('SELECT id FROM tracking_sessions WHERE unitId = ? AND status = ? LIMIT 1', $id, 'active')) {
+            throw new InvalidArgumentException('Unit tidak dapat dihapus permanen karena masih memiliki sesi tracking aktif.');
+        }
+        if ($db->run('SELECT id FROM tracking_dispatches WHERE unitId = ? AND status IN (?, ?, ?, ?) LIMIT 1', $id, 'requested', 'acknowledged', 'responding', 'on_scene')) {
+            throw new InvalidArgumentException('Unit tidak dapat dihapus permanen karena masih memiliki dispatch aktif.');
+        }
+        if ($db->run('SELECT id FROM tracking_sos_alerts WHERE unitId = ? AND status IN (?, ?) LIMIT 1', $id, 'active', 'acknowledged')) {
+            throw new InvalidArgumentException('Unit tidak dapat dihapus permanen karena masih memiliki alert SOS aktif.');
+        }
+        if ($db->run('SELECT id FROM tracking_unit_assignments WHERE unitId = ? AND isActive = 1 AND (endsAt IS NULL OR endsAt > ?) LIMIT 1', $id, $now)) {
+            throw new InvalidArgumentException('Lepas seluruh personel aktif dari unit ini sebelum menghapus secara permanen.');
+        }
+
+        $db->delete('tracking_positions', ['unitId' => $id]);
+        $db->delete('tracking_sessions', ['unitId' => $id]);
+        $db->delete('tracking_unit_assignments', ['unitId' => $id]);
+        $db->delete('tracking_dispatches', ['unitId' => $id]);
+        $db->delete('tracking_sos_alerts', ['unitId' => $id]);
+        $db->delete('tracking_units', ['id' => $id]);
+        TrackingSupport::response(true, ['msg' => 'Unit tracking berhasil dihapus permanen.', 'data' => ['id' => $id, 'deleted' => true]]);
     }
 
     public function findUnit(string $id): ?object

@@ -17,15 +17,18 @@ class TrackingAssignmentsController extends \app\Controller
             if (isset($Request->active) && $Request->active !== '') { $where[] = 'a.isActive = ?'; $values[] = filter_var($Request->active, FILTER_VALIDATE_BOOLEAN) ? 1 : 0; }
 
             $rows = $this->GetDB()->safeQuery(
-                'SELECT a.*, COALESCE(u.display_label, u.name, u.email, u.id) AS userLabel FROM tracking_unit_assignments a LEFT JOIN users u ON u.id = a.userId WHERE ' . implode(' AND ', $where) . ' ORDER BY a.isActive DESC, a.startsAt DESC',
+                'SELECT a.*, COALESCE(u.display_label, u.name, u.email, u.id) AS userLabel, u.email AS userEmail, tu.code AS unitCode, tu.name AS unitName FROM tracking_unit_assignments a LEFT JOIN users u ON u.id = a.userId LEFT JOIN tracking_units tu ON tu.id = a.unitId WHERE ' . implode(' AND ', $where) . ' ORDER BY a.isActive DESC, a.startsAt DESC',
                 $values
             );
             $data = array_map(static function ($row) {
                 return [
                     'id' => (string) $row->id,
                     'unitId' => (string) $row->unitId,
+                    'unitCode' => $row->unitCode ?? null,
+                    'unitName' => $row->unitName ?? null,
                     'userId' => (string) $row->userId,
                     'userLabel' => (string) ($row->userLabel ?? $row->userId),
+                    'userEmail' => $row->userEmail ?? null,
                     'assignmentRole' => (string) $row->assignmentRole,
                     'isActive' => (bool) $row->isActive,
                     'startsAt' => $row->startsAt,
@@ -98,13 +101,21 @@ class TrackingAssignmentsController extends \app\Controller
     private function updateAssignment($request, object $input, $session): void
     {
         $id = TrackingSupport::id($request, 'key');
-        $rows = $this->GetDB()->run('SELECT * FROM tracking_unit_assignments WHERE id = ? LIMIT 1', $id);
+        $db = $this->GetDB();
+        $rows = $db->run('SELECT * FROM tracking_unit_assignments WHERE id = ? LIMIT 1', $id);
         if (!$rows) throw new InvalidArgumentException('Assignment tidak ditemukan.');
         $data = ['updatedBy' => TrackingSupport::actor($session)['id'], 'updatedAt' => TrackingSupport::now()];
+        if (property_exists($input, 'unitId')) {
+            $nextUnitId = TrackingSupport::id($input, 'unitId');
+            if (!$db->run('SELECT id FROM tracking_units WHERE id = ? AND isActive = 1 LIMIT 1', $nextUnitId)) {
+                throw new InvalidArgumentException('Unit tujuan aktif tidak ditemukan.');
+            }
+            $data['unitId'] = $nextUnitId;
+        }
         if (property_exists($input, 'assignmentRole')) $data['assignmentRole'] = TrackingSupport::requiredString($input, 'assignmentRole', 64);
         if (property_exists($input, 'endsAt')) $data['endsAt'] = TrackingSupport::normalizeDateTime($input, 'endsAt');
         if (property_exists($input, 'isActive')) $data['isActive'] = TrackingSupport::bool($input, 'isActive', true) ? 1 : 0;
-        $this->GetDB()->update('tracking_unit_assignments', $data, ['id' => $id]);
+        $db->update('tracking_unit_assignments', $data, ['id' => $id]);
         TrackingSupport::response(true, ['msg' => 'Assignment unit berhasil diperbarui.', 'data' => ['id' => $id]]);
     }
 
