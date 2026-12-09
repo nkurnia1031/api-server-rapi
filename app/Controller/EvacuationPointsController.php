@@ -24,6 +24,7 @@ class EvacuationPointsController extends RapiEntityController
         $this->jsonFields = ['location', 'capacity', 'accessibility', 'facilities', 'taggedMemberIds'];
         $this->booleanFields = ['assembly'];
         $this->memberScopedMutations = true;
+        $this->adminOnlyDelete = true;
     }
 
     public function setModelBefore($model)

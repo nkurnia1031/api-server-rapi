@@ -23,6 +23,7 @@ class SheltersController extends RapiEntityController
         $this->selectWhere = [];
         $this->jsonFields = ['location', 'capacity', 'facilities', 'contact', 'taggedMemberIds'];
         $this->memberScopedMutations = true;
+        $this->adminOnlyDelete = true;
     }
 
     public function setModelBefore($model)

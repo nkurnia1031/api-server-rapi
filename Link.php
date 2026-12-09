@@ -218,9 +218,16 @@ $route['IncidentReports-CRUD'] = [
     'viewerReadOnly' => false,
 ];
 
-$route['MapMarkers-CRUD'] = [
-    'class' => 'app\\Controller\\MapMarkersResetController',
-    '@' => 'Reset',
+$route['MapMarkersTrash-Api'] = [
+    'class' => 'app\\Controller\\MapMarkersTrashController',
+    '@' => 'IndexApi',
+    'akses' => ['admin'],
+    'viewerReadOnly' => true,
+];
+
+$route['MapMarkersTrash-CRUD'] = [
+    'class' => 'app\\Controller\\MapMarkersTrashController',
+    '@' => 'CRUD',
     'akses' => ['admin'],
     'viewerReadOnly' => false,
 ];

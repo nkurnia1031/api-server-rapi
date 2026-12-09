@@ -10,6 +10,18 @@ abstract class RapiEntityController extends \app\Controller
     protected $booleanFields = [];
     protected $integerFields = [];
     protected $memberScopedMutations = false;
+    protected $adminOnlyDelete = false;
+
+    public function CRUD($Request, $Session, $blade)
+    {
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'POST'));
+        if ($this->adminOnlyDelete && $method === 'DELETE' && TrackingSupport::role($Session) !== 'admin') {
+            TrackingSupport::response(false, ['msg' => 'Hanya admin yang dapat memindahkan data marker ke Sampah.'], 403);
+            return;
+        }
+
+        return parent::CRUD($Request, $Session, $blade);
+    }
 
     public function BeforeInsert($model, $Request)
     {
@@ -37,6 +49,10 @@ abstract class RapiEntityController extends \app\Controller
 
     public function hapus($model, $Request, $output)
     {
+        if ($this->adminOnlyDelete && (($_SESSION['admin']->role ?? null) !== 'admin')) {
+            throw new \Exception('Hanya admin yang dapat memindahkan data marker ke Sampah.');
+        }
+
         if ($this->memberScopedMutations) {
             $this->assertCanMutateRow($model, $Request->key ?? null);
         }
