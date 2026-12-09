@@ -76,6 +76,7 @@ class Master
             if ($method === 'GET') {
                 $token = $this->getBearerToken();
                 if (!$token) {
+                    http_response_code(401);
                     echo json_encode([
                         'status' => false,
                         'data' => [
@@ -85,8 +86,47 @@ class Master
                     return;
                 }
 
-                $decoded = JWT::decode($token, new Key($GLOBALS['jwtKey'], 'HS256'));
-                $user = $this->normalizeUserForApi($decoded->sub);
+                try {
+                    $decoded = JWT::decode($token, new Key($GLOBALS['jwtKey'], 'HS256'));
+                } catch (\Throwable $jwtError) {
+                    http_response_code(401);
+                    echo json_encode([
+                        'status' => false,
+                        'data' => [
+                            'msg' => 'Sesi login sudah kedaluwarsa atau tidak valid.',
+                        ],
+                    ]);
+                    return;
+                }
+
+                $subId = is_object($decoded->sub ?? null) ? ($decoded->sub->id ?? null) : null;
+                if (!$subId) {
+                    http_response_code(401);
+                    echo json_encode([
+                        'status' => false,
+                        'data' => [
+                            'msg' => 'Sesi login tidak valid.',
+                        ],
+                    ]);
+                    return;
+                }
+
+                $db = DB::con();
+                $rows = $db->run('SELECT * FROM users WHERE id = ? LIMIT 1', $subId);
+                $dbUser = $rows[0] ?? null;
+
+                if (!$dbUser || empty($dbUser->isActive)) {
+                    http_response_code(401);
+                    echo json_encode([
+                        'status' => false,
+                        'data' => [
+                            'msg' => 'Akun Anda tidak aktif atau sudah tidak tersedia.',
+                        ],
+                    ]);
+                    return;
+                }
+
+                $user = $this->normalizeUserForApi($dbUser);
 
                 echo json_encode([
                     'status' => true,

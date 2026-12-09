@@ -23,6 +23,8 @@ class CustomMarkerTypesController extends RapiEntityController
         $this->selectWhere = [];
         $this->jsonFields = ['attributes'];
         $this->booleanFields = ['isActive'];
+        $this->adminOnlyWrites = true;
+        $this->adminOnlyDelete = true;
     }
 
     public function setModelBefore($model)

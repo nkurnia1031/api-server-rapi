@@ -11,13 +11,35 @@ abstract class RapiEntityController extends \app\Controller
     protected $integerFields = [];
     protected $memberScopedMutations = false;
     protected $adminOnlyDelete = false;
+    protected $adminOnlyWrites = false;
 
     public function CRUD($Request, $Session, $blade)
     {
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'POST'));
-        if ($this->adminOnlyDelete && $method === 'DELETE' && TrackingSupport::role($Session) !== 'admin') {
+        $isAdmin = TrackingSupport::role($Session) === 'admin';
+
+        if ($this->adminOnlyWrites && in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true) && !$isAdmin) {
+            TrackingSupport::response(false, ['msg' => 'Hanya admin yang dapat mengubah data ini.'], 403);
+            return;
+        }
+
+        if ($this->adminOnlyDelete && $method === 'DELETE' && !$isAdmin) {
             TrackingSupport::response(false, ['msg' => 'Hanya admin yang dapat memindahkan data marker ke Sampah.'], 403);
             return;
+        }
+
+        if ($this->memberScopedMutations && in_array($method, ['PUT', 'PATCH', 'DELETE'], true) && !$isAdmin) {
+            $key = $Request->key ?? null;
+            if ($key) {
+                $modelClass = $this->mainModel;
+                $model = new $modelClass();
+                $model->setModel($this->GetDB())->where($model->primary . ' = ?', $key)->getData();
+                $row = $model->data->first();
+                if ($row && !$this->rowBelongsToCurrentMember($row, $_SESSION['admin'] ?? null)) {
+                    TrackingSupport::response(false, ['msg' => 'Anda hanya bisa mengubah data yang dibuat atau ditag ke Anda.'], 403);
+                    return;
+                }
+            }
         }
 
         return parent::CRUD($Request, $Session, $blade);
@@ -147,14 +169,38 @@ abstract class RapiEntityController extends \app\Controller
 
     private function rowBelongsToCurrentMember($row, $user)
     {
-        $userAliases = $this->relationAliases($user->id ?? null);
-        $userAliases = array_merge($userAliases, $this->relationAliases($user->memberId ?? null));
+        if (self::memberMatchesRecord($row, $user)) {
+            return true;
+        }
+
+        if (isset($row->incidentId) && trim((string) $row->incidentId) !== '') {
+            $incidents = $this->GetDB()->safeQuery(
+                'SELECT id, createdBy, reporterMemberId, taggedMemberIds FROM incidents WHERE id = ? LIMIT 1',
+                [(string) $row->incidentId]
+            );
+            $parent = $incidents[0] ?? null;
+            if ($parent && self::memberMatchesRecord($parent, $user)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function memberMatchesRecord($row, $user): bool
+    {
+        if (!$row || !$user) {
+            return false;
+        }
+
+        $userAliases = self::relationAliasesStatic($user->id ?? null);
+        $userAliases = array_merge($userAliases, self::relationAliasesStatic($user->memberId ?? null));
         $userAliases = array_unique(array_filter($userAliases));
 
         $rowAliases = [];
         foreach (['createdBy', 'memberId', 'member_id', 'reporterMemberId', 'coordinatorMemberId', 'updatedBy', 'uploadedBy'] as $field) {
             if (isset($row->$field)) {
-                $rowAliases = array_merge($rowAliases, $this->relationAliases($row->$field));
+                $rowAliases = array_merge($rowAliases, self::relationAliasesStatic($row->$field));
             }
         }
 
@@ -165,14 +211,14 @@ abstract class RapiEntityController extends \app\Controller
         }
         if (is_array($tagged) || $tagged instanceof \Traversable) {
             foreach ($tagged as $id) {
-                $rowAliases = array_merge($rowAliases, $this->relationAliases($id));
+                $rowAliases = array_merge($rowAliases, self::relationAliasesStatic($id));
             }
         }
 
         return count(array_intersect($userAliases, array_unique(array_filter($rowAliases)))) > 0;
     }
 
-    private function relationAliases($value)
+    private static function relationAliasesStatic($value): array
     {
         if ($value === null || $value === '') {
             return [];

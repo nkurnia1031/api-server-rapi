@@ -68,10 +68,7 @@ class IncidentStatusController extends \app\Controller
 
     private function canMemberUpdate($incident, $user): bool
     {
-        $ids = array_filter([(string) ($user->id ?? ''), (string) ($user->memberId ?? '')]);
-        if (in_array((string) ($incident->createdBy ?? ''), $ids, true)) return true;
-        $tagged = $this->decode($incident->taggedMemberIds ?? '');
-        return (bool) array_intersect($ids, array_map('strval', $tagged));
+        return RapiEntityController::memberMatchesRecord($incident, $user);
     }
 
     private function actor($user): array

@@ -30,10 +30,16 @@ abstract class RapiEntityModel extends ModelNew
             ->map(function ($item, $key) {
                 if (in_array($key, $this->jsonFields, true)) {
                     if (is_string($item)) {
-                        return $item;
+                        $decoded = json_decode($item, true);
+                        if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+                            $item = $decoded;
+                        } else {
+                            return $item;
+                        }
                     }
 
-                    return json_encode($item, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    $normalized = $this->normalizeJsonValue($item);
+                    return json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 }
 
                 if (in_array($key, $this->booleanFields, true)) {
@@ -46,6 +52,40 @@ abstract class RapiEntityModel extends ModelNew
                 return $item !== "";
             })
             ->toArray();
+    }
+
+    protected function normalizeJsonValue($value)
+    {
+        if (is_array($value)) {
+            $result = [];
+            foreach ($value as $k => $v) {
+                $result[$k] = $this->normalizeJsonValue($v);
+            }
+            return $result;
+        }
+
+        if (is_object($value)) {
+            $result = [];
+            foreach (get_object_vars($value) as $k => $v) {
+                $result[$k] = $this->normalizeJsonValue($v);
+            }
+            return $result;
+        }
+
+        if (is_string($value)) {
+            $trimmed = trim($value);
+            if ($trimmed === 'true') {
+                return true;
+            }
+            if ($trimmed === 'false') {
+                return false;
+            }
+            if (preg_match('/^-?(0|[1-9]\d*)(\.\d+)?$/', $trimmed) === 1) {
+                return str_contains($trimmed, '.') ? (float) $trimmed : (int) $trimmed;
+            }
+        }
+
+        return $value;
     }
 
     public function addData($Request)

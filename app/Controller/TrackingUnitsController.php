@@ -99,7 +99,8 @@ class TrackingUnitsController extends \app\Controller
             'updatedAt' => $now,
         ]);
 
-        TrackingSupport::response(true, ['msg' => 'Unit tracking berhasil dibuat.', 'data' => $this->findUnit($id)]);
+        $created = $this->findUnit($id);
+        TrackingSupport::response(true, ['msg' => 'Unit tracking berhasil dibuat.', 'data' => $created ? $this->normalizeUnit($created) : null]);
     }
 
     private function updateUnit($request, object $input, $session): void
@@ -125,7 +126,8 @@ class TrackingUnitsController extends \app\Controller
             throw new InvalidArgumentException('Kode unit sudah digunakan.');
         }
         $db->update('tracking_units', $data, ['id' => $id]);
-        TrackingSupport::response(true, ['msg' => 'Unit tracking berhasil diperbarui.', 'data' => $this->findUnit($id)]);
+        $updated = $this->findUnit($id);
+        TrackingSupport::response(true, ['msg' => 'Unit tracking berhasil diperbarui.', 'data' => $updated ? $this->normalizeUnit($updated) : null]);
     }
 
     private function archive($request): void

@@ -22,6 +22,7 @@ class CustomMarkersController extends RapiEntityController
         $this->SortBy = 'id';
         $this->selectWhere = [];
         $this->jsonFields = ['location', 'attributeValues'];
+        $this->memberScopedMutations = true;
         $this->adminOnlyDelete = true;
     }
 

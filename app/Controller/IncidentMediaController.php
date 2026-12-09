@@ -154,10 +154,7 @@ class IncidentMediaController extends \app\Controller
 
     private function canMemberUpdate($incident, $user): bool
     {
-        $ids = array_filter([(string) ($user->id ?? ''), (string) ($user->memberId ?? '')]);
-        if (in_array((string) ($incident->createdBy ?? ''), $ids, true)) return true;
-        $tagged = json_decode((string) ($incident->taggedMemberIds ?? ''), true);
-        return (bool) array_intersect($ids, is_array($tagged) ? array_map('strval', $tagged) : []);
+        return RapiEntityController::memberMatchesRecord($incident, $user);
     }
 
     private function requiredId($value): string
