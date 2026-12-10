@@ -72,8 +72,18 @@ class TrackingUnitsController extends \app\Controller
             }
             if ($method === 'DELETE') {
                 $permanent = filter_var($Request->permanent ?? false, FILTER_VALIDATE_BOOLEAN);
-                if (!$permanent && isset($Request->input) && is_object($Request->input) && property_exists($Request->input, 'permanent')) {
-                    $permanent = filter_var($Request->input->permanent, FILTER_VALIDATE_BOOLEAN);
+                if (!$permanent && isset($Request->input)) {
+                    $rawInput = $Request->input;
+                    if (is_string($rawInput)) {
+                        $decoded = json_decode($rawInput, true);
+                        if (is_array($decoded) && array_key_exists('permanent', $decoded)) {
+                            $permanent = filter_var($decoded['permanent'], FILTER_VALIDATE_BOOLEAN);
+                        }
+                    } elseif (is_array($rawInput) && array_key_exists('permanent', $rawInput)) {
+                        $permanent = filter_var($rawInput['permanent'], FILTER_VALIDATE_BOOLEAN);
+                    } elseif (is_object($rawInput) && property_exists($rawInput, 'permanent')) {
+                        $permanent = filter_var($rawInput->permanent, FILTER_VALIDATE_BOOLEAN);
+                    }
                 }
                 if ($permanent) {
                     $this->deletePermanently($Request);
@@ -181,12 +191,21 @@ class TrackingUnitsController extends \app\Controller
             throw new InvalidArgumentException('Lepas seluruh personel aktif dari unit ini sebelum menghapus secara permanen.');
         }
 
-        $db->delete('tracking_positions', ['unitId' => $id]);
-        $db->delete('tracking_sessions', ['unitId' => $id]);
-        $db->delete('tracking_unit_assignments', ['unitId' => $id]);
-        $db->delete('tracking_dispatches', ['unitId' => $id]);
-        $db->delete('tracking_sos_alerts', ['unitId' => $id]);
-        $db->delete('tracking_units', ['id' => $id]);
+        $db->beginTransaction();
+        try {
+            $db->delete('tracking_positions', ['unitId' => $id]);
+            $db->delete('tracking_sessions', ['unitId' => $id]);
+            $db->delete('tracking_unit_assignments', ['unitId' => $id]);
+            $db->delete('tracking_dispatches', ['unitId' => $id]);
+            $db->delete('tracking_sos_alerts', ['unitId' => $id]);
+            $db->delete('tracking_units', ['id' => $id]);
+            $db->commit();
+        } catch (\Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
         TrackingSupport::response(true, ['msg' => 'Unit tracking berhasil dihapus permanen.', 'data' => ['id' => $id, 'deleted' => true]]);
     }
 
